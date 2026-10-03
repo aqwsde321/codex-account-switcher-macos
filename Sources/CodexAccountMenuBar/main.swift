@@ -864,8 +864,7 @@ private struct ClaudeUsageCard: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        ProgressView(value: Double(window.remainingPercent), total: 100)
-                            .controlSize(.small)
+                        UsageRemainingBar(percent: window.remainingPercent)
                         if let reset = window.resetsAt {
                             HStack(spacing: 3) {
                                 Text(reset, format: .dateTime.month().day().hour().minute())
@@ -990,6 +989,29 @@ private struct ProfileCard: View {
     }
 }
 
+private struct UsageRemainingBar: View {
+    let percent: Int
+
+    private var clampedPercent: Int { max(0, min(100, percent)) }
+
+    var body: some View {
+        GeometryReader { geometry in
+            Capsule()
+                .fill(Color.accentColor.opacity(0.12))
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: geometry.size.width * CGFloat(clampedPercent) / 100)
+                }
+        }
+        .frame(height: 4)
+        .transaction { $0.animation = nil }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("남은 사용 한도")
+        .accessibilityValue("\(clampedPercent)%")
+    }
+}
+
 private struct UsageWindowRow: View {
     let window: AppServerRateLimitWindow
     let now: Date
@@ -1008,10 +1030,7 @@ private struct UsageWindowRow: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            ProgressView(value: Double(remaining), total: 100)
-                .controlSize(.small)
-                .accessibilityLabel("남은 사용 한도")
-                .accessibilityValue("\(remaining)%")
+            UsageRemainingBar(percent: remaining)
             if let resetsAt = window.resetsAt {
                 HStack(spacing: 3) {
                     Text(resetsAt, format: .dateTime.month().day().hour().minute())
