@@ -2088,12 +2088,19 @@ extension LocalCLIDataProvider: SwitchTransactionDriving {
         }
         if let journal = try context.store.loadJournalIfPresent(),
            journal.phase == .targetValidated {
-            guard current.activeProfileID == profileID,
-                  journal.targetProfileID == profileID,
-                  try context.store.loadCaptureProfileIDIfPresent() == profileID else {
-                throw LocalCLIDataProviderFailure.registryRoundTripFailed
+            if let captureProfileID = try context.store.loadCaptureProfileIDIfPresent() {
+                guard current.activeProfileID == profileID,
+                      journal.targetProfileID == profileID,
+                      captureProfileID == profileID else {
+                    throw LocalCLIDataProviderFailure.registryRoundTripFailed
+                }
+                _ = try markTargetVerified(journal, in: context.store)
+            } else {
+                guard current.activeProfileID == profileID,
+                      journal.previousProfileID == profileID else {
+                    throw LocalCLIDataProviderFailure.registryRoundTripFailed
+                }
             }
-            _ = try markTargetVerified(journal, in: context.store)
         }
         let updated = try ProfileRegistry(activeProfileID: profileID, profiles: current.profiles)
         if current != updated {

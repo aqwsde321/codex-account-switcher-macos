@@ -2946,6 +2946,53 @@ func cliApplicationTests() -> [TestCase] {
                 try expect(launchCount == 0, "explicit retry relaunched the app")
             }
         },
+        TestCase("Local provider cancels targetValidated switches on the verified previous account") {
+            try await withCaptureTemporaryDirectory { directory in
+                for manual in [false, true] {
+                    let scenario = directory.appendingPathComponent(manual ? "manual" : "automatic")
+                    try FileManager.default.createDirectory(at: scenario, withIntermediateDirectories: false)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scenario.path)
+                    let fixture = try makeReloginFixture(in: scenario)
+                    let store = try SpikeStore.openExisting(at: fixture.storeURL)
+                    let crash = try prepareReloginCrash(fixture, phase: .targetValidated)
+                    try fixture.sourceAuthData.write(to: fixture.authURL)
+                    let registryBefore = try store.loadRegistry()
+                    let sourceBefore = try store.loadCredential(for: fixture.source.id)
+                    let targetBefore = try store.loadCredential(for: fixture.target.id)
+                    let authBefore = try DarwinDurableFileOperations().snapshot(at: fixture.authURL)
+                    let provider = LocalCLIDataProvider(
+                        storeURL: fixture.storeURL,
+                        activeAuthURL: fixture.authURL,
+                        processProvider: EmptyProcessSnapshotProvider(),
+                        locateApp: { fixture.descriptor },
+                        runningApplicationPIDs: { _ in [] },
+                        requestApplicationTermination: { _ in [] }
+                    )
+
+                    let outcome = if manual {
+                        try await provider.retryPendingRecovery(
+                            expectedTransactionID: crash.journal.transactionID.uuidString
+                        )
+                    } else {
+                        try await provider.recoverPendingTransaction()
+                    }
+                    let status = try await provider.recoveryStatus()
+                    let registryAfter = try store.loadRegistry()
+                    let sourceAfter = try store.loadCredential(for: fixture.source.id)
+                    let targetAfter = try store.loadCredential(for: fixture.target.id)
+                    let authAfter = try DarwinDurableFileOperations().snapshot(at: fixture.authURL)
+                    let journal = try store.loadJournalIfPresent()
+                    let evidence = try store.loadJournalFinalizationEvidenceIfPresent()
+
+                    try expect(outcome == .completed(.cancelValidatedSource), "validated source recovery failed")
+                    try expect(status == .none, "completed recovery still blocked account operations")
+                    try expect(registryAfter == registryBefore, "cancelled switch changed the active account")
+                    try expect(sourceAfter == sourceBefore && targetAfter == targetBefore, "recovery changed saved credentials")
+                    try expect(authAfter == authBefore, "cancelled switch replaced the verified previous auth")
+                    try expect(journal == nil && evidence == nil, "recovery left pending transaction evidence")
+                }
+            }
+        },
         TestCase("Local provider finalizes quiescent recovery after same-account credential rotation") {
             try await withCaptureTemporaryDirectory { directory in
                 let fixture = try makeReloginFixture(in: directory)

@@ -772,11 +772,13 @@ public final class MenuBarViewModel: ObservableObject {
             if recoveryRequired { errorMessage = recoveryErrorMessage }
             return
         }
-        statusMessage = nil
+        statusMessage = "Codex 종료 및 복구 확인 중…"
+        errorMessage = nil
         isWorking = true
         defer { isWorking = false }
         do {
             let outcome = try await retryPendingRecovery(transactionID)
+            statusMessage = nil
             try await reloadState()
             if !recoveryRequired {
                 errorMessage = nil
@@ -790,6 +792,7 @@ public final class MenuBarViewModel: ObservableObject {
                 errorMessage = recoveryErrorMessage
             }
         } catch {
+            statusMessage = nil
             do {
                 try await reloadState()
             } catch {
