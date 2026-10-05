@@ -266,7 +266,7 @@ func menuBarViewModelTests() -> [TestCase] {
                 "manual refresh did not reuse its full report for automatic token use"
             )
         },
-        TestCase("MenuBarViewModel selects the limiting reset and rounds its countdown up") {
+        TestCase("MenuBarViewModel selects the limiting reset and formats days with hours") {
             let now = Date(timeIntervalSince1970: 1_000_000)
             let windows = [
                 AppServerRateLimitWindow(
@@ -286,7 +286,7 @@ func menuBarViewModelTests() -> [TestCase] {
                     && MenuBarViewModel.resetCountdownLabel(
                         resetAt: now.addingTimeInterval(243_480),
                         now: now
-                    ) == "3d"
+                    ) == "2d19h"
                     && MenuBarViewModel.resetCountdownLabel(
                         resetAt: now.addingTimeInterval(81_000),
                         now: now
@@ -294,7 +294,7 @@ func menuBarViewModelTests() -> [TestCase] {
                     && MenuBarViewModel.resetCountdownLabel(
                         resetAt: now.addingTimeInterval(24 * 3_600),
                         now: now
-                    ) == "24h"
+                    ) == "1d"
                     && MenuBarViewModel.resetCountdownLabel(
                         resetAt: now.addingTimeInterval(3_600),
                         now: now

@@ -1,7 +1,7 @@
 # 개발
 
-- 기준일: 2026-09-29
-- 상태: Claude 사용량 표시와 계정 등록·재로그인 개선을 포함한 `v0.4.0`
+- 기준일: 2026-10-05
+- 상태: 배포 버전 `v0.4.0`. 최신 소스의 쿠폰·카운트다운·막대 표시와 복구 수정은 [배포 예정](../CHANGELOG.md#배포-예정)
 
 ## 개발 환경 시작
 
@@ -78,11 +78,23 @@ UI는 전환 로직을 구현하지 않고 `CodexAccountCore`의 typed API를 �
 
 현재 요청은 도구 사용 없는 짧은 자기소개다. 비어 있지 않은 응답을 읽고 JSON 이벤트의 토큰 수를 함께 표시한다. 실행 후 한도 조회가 성공해도 이번 요청의 사용량 반영이나 리셋 시각 고정까지 확인한 것으로 처리하지 않는다.
 
+### 초기화 카운트다운
+
+`MenuBarViewModel.resetCountdownLabel`을 Codex·Claude의 메뉴바 요약과 계정 카드가 함께 사용한다. 하루 이상은 전체 남은 시간을 시간 단위로 내림한 뒤 일·시간으로 나눠 `6d23h`처럼 표시한다. 남는 시간이 0이면 `7d`처럼 일을 표시한다. 하루 미만은 기존처럼 시간·분 단위로 올림하고, 초기화 시각이 없으면 카운트다운을 생략한다.
+
+### Codex 초기화 쿠폰 표시
+
+`account/rateLimits/read` 응답의 최상위 `rateLimitResetCredits`를 사용량과 함께 읽는다. `availableCount`와 `status: available`, `resetType: codexRateLimits`인 상세의 `expiresAt`을 보존하고, 프로필별 조회 결과를 만들 때도 전달한다. 선택된 한도 창이 없어도 쿠폰 정보를 유지한다.
+
+계정 카드는 만료일시를 정렬해 `🎟 [MM/dd HH:mm, …]` 형식으로 표시한다. Mac의 현재 시간대를 사용한다. 쿠폰 정보가 없거나 상세가 `null`이면 `—`, 개수가 0이면 `[]`, 개수보다 제공된 상세가 적으면 `…`로 표시한다. 개별 `expiresAt: null`은 만료가 없는 쿠폰으로 `∞`를 표시한다. 잘못된 선택적 쿠폰 정보는 정상 한도 조회를 실패시키지 않는다. 쿠폰 소비 API는 호출하지 않는다.
+
 ### Claude 사용량
 
 `ClaudeUsageProbe`는 로컬 Claude Code CLI의 `auth status`와 `-p /usage --output-format json --no-session-persistence`로 현재 로그인된 계정의 구독 한도를 조회한다. CLI는 `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, `~/.local/bin/claude` 순서로 찾는다. 자동 조회는 2분마다 수행하며, 카드의 새로고침 버튼으로 다시 조회할 수 있다.
 
 `ClaudeUsageParser`는 5시간·주간 사용률과 초기화 시각을 읽는다. 날짜의 시간대와 `6:59pm`, `7pm` 두 형식을 처리한다. 날짜를 읽을 수 없으면 메뉴바에는 잔여율만 표시하고 카드에는 초기화 원문을 표시한다. 조회 실패 시 마지막 값을 유지하면서 오류를 표시하며, 로그아웃 상태가 확인되면 마지막 값을 지운다. Claude 계정 전환은 제공하지 않는다.
+
+Claude의 무료 전체·5시간 초기화와 만료일 표시는 추가하지 않기로 했다. 2026-10-05에 확인한 CLI `/usage` 출력과 별도의 OAuth 사용량 응답에는 쿠폰 정보가 없었다. 이 결과만으로 쿠폰이 없다고 판단하거나 다른 계정에도 같은 응답을 가정하지 않는다. 앱은 기존 CLI 조회를 유지하며, OAuth API 직접 호출·Claude Keychain 인증 읽기·브라우저 쿠키 읽기를 추가하지 않는다.
 
 ## 전환 흐름
 
@@ -113,6 +125,9 @@ UI는 전환 로직을 구현하지 않고 `CodexAccountCore`의 typed API를 �
 ```sh
 # 전체 자동 테스트
 ./Scripts/dev.sh test
+
+# 이름에 일치하는 관련 테스트만 실행 (필터는 여러 번 지정 가능)
+./Scripts/dev.sh test --filter AppServerProtocolMachine --filter countdown --filter 'formats days with hours'
 
 # read-only 환경 검사
 ./Scripts/dev.sh run inspect
@@ -146,6 +161,26 @@ root LaunchDaemon을 설치·갱신·제거할 때만 관리자 인증을 요청
 
 ## 검증 상태
 
+관련 자동 테스트 기록(2026-10-05):
+
+- `./Scripts/dev.sh test --filter AppServerProtocolMachine --filter countdown`: 쿠폰 해석·한도 프로토콜·카운트다운 경계 테스트 9개 통과
+- `./Scripts/dev.sh test --filter 'formats days with hours'`: 기존 카운트다운 회귀 테스트 1개 통과
+- 첫 실행은 큰 테스트 배열의 Swift 타입 검사 시간 초과로 컴파일에 실패했다. 카운트다운 경계 테스트를 별도 파일로 분리한 뒤 위 테스트가 통과했다. 전체 테스트는 실행하지 않았다.
+
+카운트다운 변경 확인 기록(2026-10-05):
+
+- 기존 테스트의 기대값을 일·시간 표시에 맞추고 하루·시간·만료 경계 테스트를 추가했다. 관련 자동 테스트 결과는 위 기록을 따른다.
+- `./Scripts/build-app.sh`: 배포 앱·서비스 빌드, plist 검사, 서명 검증 통과
+- `./Scripts/install-app.sh`: 로컬 설치·재시작 완료, 설치 실행 파일과 빌드 결과 일치 및 LaunchAgent 실행 상태 확인
+- 실제 메뉴바·카드 화면 확인은 진행하지 않았다.
+
+Codex 쿠폰 표시 확인 기록(2026-10-05):
+
+- 공식 App Server 문서와 설치된 공식 CLI의 생성 TypeScript 스키마에서 `rateLimitResetCredits`, 상세 생략 가능성, `expiresAt: null`의 만료 없음 의미 확인
+- `./Scripts/build-app.sh`: 배포 앱·서비스 빌드, plist 검사, 서명 검증 통과
+- `./Scripts/install-app.sh`: 로컬 설치·재실행 완료, 설치 실행 파일과 빌드 결과 일치 및 LaunchAgent 실행 상태 확인
+- 쿠폰의 정상·누락·0개·일부 상세·잘못된 정보와 한도 창이 없는 응답의 자동 테스트가 통과했다. 실제 계정의 쿠폰 만료일시가 표시된 화면은 아직 확인하지 않았다.
+
 로그인 개선 검증 기록(2026-09-29):
 
 - `./Scripts/dev.sh test`: 로그인 개선 회귀를 포함해 당시 로컬 작업트리의 전체 테스트 통과.
@@ -173,6 +208,7 @@ root LaunchDaemon을 설치·갱신·제거할 때만 관리자 인증을 요청
 
 남은 릴리스 검증:
 
+- 실제 Codex 계정의 쿠폰 개수·만료일시와 메뉴 표시 대조
 - 실제 추가 등록·만료 계정 재로그인에서 브라우저 자동 열기와 `브라우저 다시 열기`, 취소·시간 초과 확인
 - 최신 공식 앱 대상 auth-changing 왕복
 - 만료 계정 exact 재로그인

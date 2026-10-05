@@ -1,6 +1,6 @@
 # 보안
 
-- 기준일: 2026-09-29
+- 기준일: 2026-10-05
 - 적용 대상: Codex Account Switcher 메뉴바 앱과 진단 CLI
 
 ## 보호 범위
@@ -56,6 +56,12 @@
 - `브라우저 다시 열기`에 전달할 URL은 로그인 자식의 stderr에서 별도의 완결된 한 줄로 나온 값만 허용한다. 파서는 한 줄을 최대 8,192바이트로 제한하고 초과한 줄은 다음 줄바꿈까지 버리며, URL은 세션당 한 번만 전달한다. 나머지 stderr 원문은 저장하거나 로그에 남기지 않는다.
 - 허용 주소는 HTTPS의 `auth.openai.com/oauth/authorize`이며 포트는 생략 또는 `443`이어야 한다. 사용자 정보·fragment·중복 query 항목·제어문자를 거부하고 `response_type=code`, `code_challenge_method=S256`, 비어 있지 않은 client ID·challenge·state, `openid` scope를 확인한다. redirect는 `http://localhost:<1–65535>/auth/callback`만 허용하며 사용자 정보·query·fragment를 허용하지 않는다.
 - URL과 OAuth state는 로그인 대기 중 메모리에만 둔다. 새 계정 검증 단계로 넘어가거나 완료·실패·취소하면 UI에서 제거하고, 종료·취소한 세션의 callback을 차단한다. UI도 작업별 ID와 진행 단계 순서를 확인하여 이전 로그인이나 늦게 도착한 URL을 다시 표시하지 않는다. 브라우저의 방문 기록 등 외부 브라우저 저장은 이 앱의 통제 범위 밖이다.
+
+## 한도·쿠폰 조회
+
+- Codex 쿠폰 정보는 기존 `account/rateLimits/read` 응답에서 함께 읽는다. 사용 가능한 쿠폰의 만료일시를 표시하며 쿠폰 ID를 보관하거나 쿠폰 소비 API를 호출하지 않는다. 사용은 공식 Codex에서 직접 진행한다.
+- Claude 사용량 조회는 설치된 Claude Code CLI의 `auth status`와 `/usage`를 사용한다. 인증 처리는 CLI에 맡기며, 앱이 Claude Keychain 인증이나 브라우저 쿠키를 직접 읽는 경로는 없다.
+- Claude 무료 초기화 쿠폰은 조회·표시하지 않는다. 한도 응답에 쿠폰 정보가 없다는 이유로 보유 개수를 0으로 표시하지 않는다.
 
 ## 수동·자동 토큰 사용
 

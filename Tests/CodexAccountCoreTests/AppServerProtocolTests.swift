@@ -126,6 +126,96 @@ func appServerProtocolTests() -> [TestCase] {
                 "a schema-valid unknown duration hid known windows"
             )
         },
+        TestCase("AppServerProtocolMachine reads only available Codex reset credit expirations") {
+            let limits = try readRateLimitsForResetCredits([
+                "rateLimitResetCredits": [
+                    "availableCount": 2,
+                    "credits": [
+                        ["status": "available", "resetType": "codexRateLimits", "expiresAt": 1_800_000_000],
+                        ["status": "available", "resetType": "codexRateLimits", "expiresAt": NSNull()],
+                        ["status": "used", "resetType": "codexRateLimits", "expiresAt": 1_700_000_000],
+                        ["status": "available", "resetType": "other", "expiresAt": 1_700_000_000],
+                    ],
+                ],
+            ])
+            try expect(
+                limits?.resetCredits == AppServerRateLimitResetCredits(
+                    availableCount: 2,
+                    expirations: [Date(timeIntervalSince1970: 1_800_000_000), nil]
+                ),
+                "available Codex expirations or non-expiring credit were lost"
+            )
+        },
+        TestCase("AppServerProtocolMachine preserves reset credits without Codex quota windows") {
+            let buckets: [[String: Any]] = [
+                ["rateLimits": NSNull()],
+                ["rateLimitsByLimitId": ["other": ["primary": ["usedPercent": 25, "windowDurationMins": 300]]]],
+                ["rateLimits": ["limitId": "other"]],
+            ]
+            for bucket in buckets {
+                var result = bucket
+                result["rateLimitResetCredits"] = ["availableCount": 3, "credits": NSNull()]
+                let limits = try readRateLimitsForResetCredits(result, includeQuota: false)
+                try expect(
+                    limits?.windows.isEmpty == true
+                        && limits?.resetCredits == AppServerRateLimitResetCredits(availableCount: 3, expirations: nil),
+                    "count-only credits were lost when quota windows were unavailable"
+                )
+            }
+        },
+        TestCase("AppServerProtocolMachine distinguishes absent zero and partial reset credits") {
+            let absent = try readRateLimitsForResetCredits([:])
+            try expect(absent?.resetCredits == nil, "missing coupon information became zero credits")
+            let zero = try readRateLimitsForResetCredits([
+                "rateLimitResetCredits": ["availableCount": 0, "credits": []],
+            ])
+            try expect(
+                zero?.resetCredits == AppServerRateLimitResetCredits(availableCount: 0, expirations: []),
+                "explicit zero credits were not preserved"
+            )
+            let partial = try readRateLimitsForResetCredits([
+                "rateLimitResetCredits": [
+                    "availableCount": 2,
+                    "credits": [["status": "available", "resetType": "codexRateLimits", "expiresAt": 1_800_000_000]],
+                ],
+            ])
+            try expect(
+                partial?.resetCredits == AppServerRateLimitResetCredits(
+                    availableCount: 2,
+                    expirations: [Date(timeIntervalSince1970: 1_800_000_000)]
+                ),
+                "partial credit details overrode the authoritative available count"
+            )
+        },
+        TestCase("AppServerProtocolMachine keeps valid quota when reset credit metadata is malformed") {
+            let invalidSummaries: [Any] = [
+                NSNull(), "invalid", ["availableCount": -1], ["availableCount": 1.5],
+                ["availableCount": true], ["availableCount": "2"],
+            ]
+            for summary in invalidSummaries {
+                let limits = try readRateLimitsForResetCredits(["rateLimitResetCredits": summary])
+                try expect(
+                    limits?.resetCredits == nil && limits?.windows.first?.usedPercent == 25,
+                    "invalid credit summary hid valid quota or became valid credits"
+                )
+            }
+            let invalidDetails: [Any] = [
+                "invalid",
+                [["status": "available", "resetType": "codexRateLimits"]],
+                [["status": "available", "resetType": "codexRateLimits", "expiresAt": "later"]],
+                [["status": "available", "resetType": "codexRateLimits", "expiresAt": true]],
+            ]
+            for details in invalidDetails {
+                let limits = try readRateLimitsForResetCredits([
+                    "rateLimitResetCredits": ["availableCount": 2, "credits": details],
+                ])
+                try expect(
+                    limits?.resetCredits == AppServerRateLimitResetCredits(availableCount: 2, expirations: nil)
+                        && limits?.windows.first?.usedPercent == 25,
+                    "invalid credit details hid valid quota or the available count"
+                )
+            }
+        },
         TestCase("AppServerProtocolMachine rejects invalid rate-limit windows") {
             let invalidWindows = [
                 "{\"usedPercent\":101,\"windowDurationMins\":300}",
@@ -419,6 +509,22 @@ private func wireRefreshToken(_ data: Data) throws -> Bool? {
     let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
     let params = object?["params"] as? [String: Any]
     return params?["refreshToken"] as? Bool
+}
+
+private func readRateLimitsForResetCredits(
+    _ result: [String: Any],
+    includeQuota: Bool = true
+) throws -> AppServerRateLimitsRead? {
+    var response = result
+    if includeQuota {
+        response["rateLimits"] = ["primary": ["usedPercent": 25, "windowDurationMins": 300]]
+    }
+    var data = try JSONSerialization.data(withJSONObject: ["id": 3, "result": response])
+    data.append(0x0A)
+    var machine = try makeRateLimitsMachine()
+    _ = try machine.receive(data)
+    try machine.validateEndOfFile()
+    return machine.rateLimits
 }
 
 private func makeRateLimitsMachine() throws -> AppServerProtocolMachine {

@@ -17,13 +17,31 @@ public struct AppServerRateLimitWindow: Equatable, Sendable {
     }
 }
 
+public struct AppServerRateLimitResetCredits: Equatable, Sendable {
+    public let availableCount: Int
+    /// Nil means the service supplied only the count. A nil date means that
+    /// an available coupon does not expire.
+    public let expirations: [Date?]?
+
+    public init(availableCount: Int, expirations: [Date?]?) {
+        self.availableCount = availableCount
+        self.expirations = expirations
+    }
+}
+
 public struct AppServerRateLimitsRead: Equatable, Sendable {
     public let planType: String?
     public let windows: [AppServerRateLimitWindow]
+    public let resetCredits: AppServerRateLimitResetCredits?
 
-    public init(planType: String?, windows: [AppServerRateLimitWindow]) {
+    public init(
+        planType: String?,
+        windows: [AppServerRateLimitWindow],
+        resetCredits: AppServerRateLimitResetCredits? = nil
+    ) {
         self.planType = planType
         self.windows = windows
+        self.resetCredits = resetCredits
     }
 }
 
@@ -283,6 +301,7 @@ private extension AppServerProtocolMachine {
     }
 
     func decodeRateLimits(_ result: [String: Any]) throws -> AppServerRateLimitsRead {
+        let resetCredits = decodeResetCredits(result["rateLimitResetCredits"])
         let selected: Any?
         if let byLimitID = result["rateLimitsByLimitId"], !(byLimitID is NSNull) {
             guard let byLimitID = byLimitID as? [String: Any] else {
@@ -291,19 +310,19 @@ private extension AppServerProtocolMachine {
             if let codex = byLimitID["codex"], !(codex is NSNull) {
                 selected = codex
             } else {
-                return AppServerRateLimitsRead(planType: nil, windows: [])
+                return AppServerRateLimitsRead(planType: nil, windows: [], resetCredits: resetCredits)
             }
         } else {
             selected = result["rateLimits"]
         }
         if selected == nil || selected is NSNull {
-            return AppServerRateLimitsRead(planType: nil, windows: [])
+            return AppServerRateLimitsRead(planType: nil, windows: [], resetCredits: resetCredits)
         }
         guard let snapshot = selected as? [String: Any] else {
             throw AppServerProtocolFailure(code: .protocolViolation)
         }
         if let limitID = try nullableString(snapshot["limitId"]), limitID != "codex" {
-            return AppServerRateLimitsRead(planType: nil, windows: [])
+            return AppServerRateLimitsRead(planType: nil, windows: [], resetCredits: resetCredits)
         }
 
         var windows = [AppServerRateLimitWindow]()
@@ -341,8 +360,46 @@ private extension AppServerProtocolMachine {
         }
         return AppServerRateLimitsRead(
             planType: try nullableString(snapshot["planType"]),
-            windows: windows
+            windows: windows,
+            resetCredits: resetCredits
         )
+    }
+
+    // Coupon metadata is optional and must not prevent valid quota windows
+    // from being displayed when a CLI version omits it or changes its shape.
+    func decodeResetCredits(_ value: Any?) -> AppServerRateLimitResetCredits? {
+        guard let summary = value as? [String: Any],
+              let count = finiteNumber(summary["availableCount"]),
+              count >= 0, count.rounded(.towardZero) == count,
+              count < Double(Int.max) else {
+            return nil
+        }
+        let availableCount = Int(count)
+        guard let details = summary["credits"], !(details is NSNull) else {
+            return AppServerRateLimitResetCredits(availableCount: availableCount, expirations: nil)
+        }
+        guard let rows = details as? [[String: Any]] else {
+            return AppServerRateLimitResetCredits(availableCount: availableCount, expirations: nil)
+        }
+        var expirations = [Date?]()
+        for row in rows {
+            guard row["status"] as? String == "available",
+                  row["resetType"] as? String == "codexRateLimits" else {
+                continue
+            }
+            guard row.keys.contains("expiresAt") else {
+                return AppServerRateLimitResetCredits(availableCount: availableCount, expirations: nil)
+            }
+            if let value = row["expiresAt"], !(value is NSNull) {
+                guard let timestamp = finiteNumber(value) else {
+                    return AppServerRateLimitResetCredits(availableCount: availableCount, expirations: nil)
+                }
+                expirations.append(Date(timeIntervalSince1970: timestamp))
+            } else {
+                expirations.append(nil)
+            }
+        }
+        return AppServerRateLimitResetCredits(availableCount: availableCount, expirations: expirations)
     }
 
     func nullableString(_ value: Any?) throws -> String? {

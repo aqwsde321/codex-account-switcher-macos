@@ -332,7 +332,8 @@ public actor LocalCLIDataProvider: CLIDataProviding, ProfileCaptureDriving {
                 try Task.checkCancellation()
                 usageByProfileID[profile.id] = AppServerRateLimitsRead(
                     planType: usage.rateLimits.planType ?? planType(from: usage.account),
-                    windows: usage.rateLimits.windows
+                    windows: usage.rateLimits.windows,
+                    resetCredits: usage.rateLimits.resetCredits
                 )
             } catch let failure as AppServerProbeFailure where failure.code == .cancelled {
                 if failure.childDisposition == .unconfirmed {

@@ -363,7 +363,12 @@ public final class MenuBarViewModel: ObservableObject {
     ) -> String? {
         guard let resetAt else { return nil }
         let seconds = max(0, resetAt.timeIntervalSince(now))
-        if seconds > 86_400 { return "\(Int((seconds / 86_400).rounded(.up)))d" }
+        if seconds >= 86_400 {
+            let totalHours = Int((seconds / 3_600).rounded(.down))
+            let days = totalHours / 24
+            let hours = totalHours % 24
+            return hours == 0 ? "\(days)d" : "\(days)d\(hours)h"
+        }
         if seconds >= 3_600 { return "\(Int((seconds / 3_600).rounded(.up)))h" }
         return "\(Int((seconds / 60).rounded(.up)))m"
     }

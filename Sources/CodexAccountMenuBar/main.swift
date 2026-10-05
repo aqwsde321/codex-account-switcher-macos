@@ -956,6 +956,11 @@ private struct ProfileCard: View {
                         UsageWindowRow(window: window, now: now)
                     }
                 }
+                Text("🎟 \(resetCreditExpiryList)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(resetCreditHelp)
             } else if usageFailed {
                 Text("한도 조회 실패")
                     .font(.caption2)
@@ -973,6 +978,31 @@ private struct ProfileCard: View {
         lhs.windowDurationMinutes < rhs.windowDurationMinutes
     }
 
+    private var resetCreditExpiryList: String {
+        guard let credits = usage?.resetCredits else { return "[—]" }
+        guard credits.availableCount > 0 else { return "[]" }
+        guard let expirations = credits.expirations else { return "[—]" }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "MM/dd HH:mm"
+        var labels = expirations.compactMap { $0 }.sorted().map { formatter.string(from: $0) }
+        labels.append(contentsOf: expirations.filter { $0 == nil }.map { _ in "∞" })
+        if expirations.count < credits.availableCount { labels.append("…") }
+        return "[" + labels.joined(separator: ", ") + "]"
+    }
+
+    private var resetCreditHelp: String {
+        guard let credits = usage?.resetCredits else {
+            return "초기화 쿠폰 정보를 조회할 수 없습니다."
+        }
+        guard credits.availableCount > 0 else { return "사용 가능한 초기화 쿠폰이 없습니다." }
+        return "초기화 쿠폰별 만료일시 · \(TimeZone.current.identifier)\n"
+            + "—: 만료일시 정보 없음 · ∞: 만료 없음 · …: 나머지 쿠폰 상세 없음\n"
+            + "쿠폰 사용은 공식 Codex에서 진행하세요."
+    }
+
     private var accessibilityValue: String {
         var values = [profile.needsRelogin ? "재로그인 필요" : (profile.active ? "활성 계정" : "비활성 계정")]
         if let planType = usage?.planType {
@@ -982,6 +1012,13 @@ private struct ProfileCard: View {
             values.append(contentsOf: usage.windows.map {
                 "\(MenuBarViewModel.periodLabel(minutes: $0.windowDurationMinutes)) \(MenuBarViewModel.remainingPercent($0))% 남음"
             })
+            if usage.resetCredits == nil {
+                values.append("초기화 쿠폰 정보 없음")
+            } else if usage.resetCredits?.availableCount == 0 {
+                values.append("초기화 쿠폰 없음")
+            } else {
+                values.append("초기화 쿠폰 만료일시 \(resetCreditExpiryList), \(resetCreditHelp)")
+            }
         } else if usageFailed {
             values.append("한도 조회 실패")
         }
