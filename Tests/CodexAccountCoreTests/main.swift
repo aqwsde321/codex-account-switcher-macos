@@ -11,6 +11,8 @@ let tests = credentialBlobTests() + profileRegistryTests() + registryCodecTests(
     + profileCaptureCoordinatorTests() + profileRemovalTests()
     + cliApplicationTests() + manualTokenUseTests() + menuBarViewModelTests()
     + safeRendererTests() + claudeUsageTests() + resetCountdownTests()
+    + workStatusPresentationTests()
+    + menuBarAlertPresentationTests()
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.count.isMultiple(of: 2),
       stride(from: 0, to: arguments.count, by: 2).allSatisfy({ arguments[$0] == "--filter" }) else {

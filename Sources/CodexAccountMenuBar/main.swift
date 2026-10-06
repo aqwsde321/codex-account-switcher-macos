@@ -415,6 +415,7 @@ private struct AccountMenuView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isRegistering = false
     @State private var registrationLabel = ""
+    @State private var isWorkDetailsExpanded = false
     @State private var sleepGuardThresholdDraft =
         Double(SleepGuardThreshold.defaultValue.rawValue)
 
@@ -632,12 +633,26 @@ private struct AccountMenuView: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("오류: \(errorMessage)")
-            } else if let statusMessage = model.statusMessage {
-                Text(statusMessage)
+            } else if let status = WorkStatusPresentation(message: model.statusMessage) {
+                Text(status.summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(status.details == nil ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("상태: \(statusMessage)")
+                    .accessibilityLabel("상태: \(status.summary)")
+                if let details = status.details {
+                    DisclosureGroup("작업 상세", isExpanded: $isWorkDetailsExpanded) {
+                        Text(details)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .font(.caption)
+                    .onChange(of: model.statusMessage) { _ in
+                        isWorkDetailsExpanded = false
+                    }
+                }
             }
 
             Divider()
@@ -1100,7 +1115,7 @@ private func confirmAppOwnedTermination(count: Int) -> Bool {
     cancel.keyEquivalent = "\u{1b}"
     let terminate = alert.addButton(withTitle: "SIGTERM 전송")
     terminate.hasDestructiveAction = true
-    return alert.runModal() == .alertSecondButtonReturn
+    return MenuBarAlertPresentation.runModal(alert) == .alertSecondButtonReturn
 }
 
 @MainActor
@@ -1118,8 +1133,7 @@ private func showAppOwnedTerminationResult(before: [ProcessRecord], remaining: [
     승인된 Crashpad 프로세스는 종료 대상에서 제외됩니다.
     """
     alert.addButton(withTitle: "확인")
-    NSApp.activate(ignoringOtherApps: true)
-    alert.runModal()
+    _ = MenuBarAlertPresentation.runModal(alert)
 }
 
 private func processList(_ processes: [ProcessRecord]) -> String {
@@ -1147,8 +1161,7 @@ private func confirmRegistration(additional: Bool) -> Bool {
     }
     let cancel = alert.addButton(withTitle: "취소")
     cancel.keyEquivalent = "\u{1b}"
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertFirstButtonReturn
+    return MenuBarAlertPresentation.runModal(alert) == .alertFirstButtonReturn
 }
 
 @MainActor
@@ -1160,8 +1173,7 @@ private func confirmAccountSwitch(_ profile: ProfileListItem) -> Bool {
     let cancel = alert.addButton(withTitle: "취소")
     cancel.keyEquivalent = "\u{1b}"
     alert.addButton(withTitle: "전환")
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertSecondButtonReturn
+    return MenuBarAlertPresentation.runModal(alert) == .alertSecondButtonReturn
 }
 
 @MainActor
@@ -1173,8 +1185,7 @@ private func confirmProfileRelogin(_ profile: ProfileListItem) -> Bool {
     let cancel = alert.addButton(withTitle: "취소")
     cancel.keyEquivalent = "\u{1b}"
     alert.addButton(withTitle: "브라우저 로그인 시작")
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertSecondButtonReturn
+    return MenuBarAlertPresentation.runModal(alert) == .alertSecondButtonReturn
 }
 
 @MainActor
@@ -1187,8 +1198,7 @@ private func confirmProfileRemoval(_ profile: ProfileListItem) -> Bool {
     cancel.keyEquivalent = "\u{1b}"
     let remove = alert.addButton(withTitle: "삭제")
     remove.hasDestructiveAction = true
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertSecondButtonReturn
+    return MenuBarAlertPresentation.runModal(alert) == .alertSecondButtonReturn
 }
 
 @MainActor
@@ -1201,8 +1211,7 @@ private func confirmRecovery(_ confirmation: MenuBarViewModel.RecoveryConfirmati
     cancel.keyEquivalent = "\u{1b}"
     let restore = alert.addButton(withTitle: "복구")
     restore.hasDestructiveAction = true
-    NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertSecondButtonReturn
+    return MenuBarAlertPresentation.runModal(alert) == .alertSecondButtonReturn
 }
 
 @MainActor
@@ -1212,6 +1221,5 @@ private func showRegistrationError(_ message: String) {
     alert.messageText = "계정 등록 문제"
     alert.informativeText = message
     alert.addButton(withTitle: "확인")
-    NSApp.activate(ignoringOtherApps: true)
-    alert.runModal()
+    _ = MenuBarAlertPresentation.runModal(alert)
 }
