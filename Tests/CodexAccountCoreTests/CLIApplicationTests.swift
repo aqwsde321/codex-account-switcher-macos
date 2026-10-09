@@ -69,15 +69,18 @@ func cliApplicationTests() -> [TestCase] {
                 let authBefore = try Data(contentsOf: fixture.authURL)
                 let sourceBefore = try store.loadCredential(for: fixture.source.id)
                 let targetBefore = try store.loadCredential(for: fixture.target.id)
+                let locator = await UsageDescriptorLocator(descriptor: fixture.descriptor)
                 let provider = LocalCLIDataProvider(
                     storeURL: fixture.storeURL,
                     activeAuthURL: fixture.authURL,
                     processProvider: EmptyProcessSnapshotProvider(),
-                    locateApp: { fixture.descriptor },
+                    locateApp: { locator.locate() },
                     runningApplicationPIDs: { _ in [] }
                 )
 
                 let report = try await provider.profileUsage()
+                let locatorCalls = await locator.calls
+                try expect(locatorCalls == 3, "two profiles repeated a completed signature check")
                 let authAfter = try Data(contentsOf: fixture.authURL)
                 let registryAfter = try store.loadRegistry()
                 let sourceAfter = try store.loadCredential(for: fixture.source.id)
@@ -164,6 +167,14 @@ func cliApplicationTests() -> [TestCase] {
                     Set(partial.usageByProfileID.keys) == [fixture.source.id]
                         && partial.failedProfileIDs == [fixture.target.id],
                     "one invalid credential hid another account's usage"
+                )
+
+                await locator.changeAfterNextProbe()
+                let changedApp = try await provider.profileUsage()
+                try expect(
+                    changedApp.usageByProfileID.isEmpty
+                        && changedApp.failedProfileIDs == [fixture.source.id, fixture.target.id],
+                    "usage continued after the app changed during a probe"
                 )
             }
         },
@@ -5303,4 +5314,37 @@ private actor StubCLIDataProvider: CLIDataProviding {
 
 private enum StubCLIError: Error {
     case text(String)
+}
+
+@MainActor
+private final class UsageDescriptorLocator {
+    private let descriptor: CodexAppDescriptor
+    private var changedOnCall: Int?
+    private(set) var calls = 0
+
+    init(descriptor: CodexAppDescriptor) {
+        self.descriptor = descriptor
+    }
+
+    func changeAfterNextProbe() {
+        changedOnCall = calls + 2
+    }
+
+    func locate() -> CodexAppDescriptor {
+        calls += 1
+        guard calls == changedOnCall else { return descriptor }
+        return CodexAppDescriptor(
+            bundleURL: descriptor.bundleURL,
+            mainExecutableURL: descriptor.mainExecutableURL,
+            bundledCodexURL: descriptor.bundledCodexURL,
+            bundleIdentifier: descriptor.bundleIdentifier,
+            version: "changed",
+            build: descriptor.build,
+            appSigningIdentifier: descriptor.appSigningIdentifier,
+            bundledCodexSigningIdentifier: descriptor.bundledCodexSigningIdentifier,
+            crashpadExecutableURL: descriptor.crashpadExecutableURL,
+            crashpadSigningIdentifier: descriptor.crashpadSigningIdentifier,
+            teamIdentifier: descriptor.teamIdentifier
+        )
+    }
 }

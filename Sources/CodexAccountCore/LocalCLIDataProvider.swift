@@ -296,16 +296,23 @@ public actor LocalCLIDataProvider: CLIDataProviding, ProfileCaptureDriving {
         }
         var usageByProfileID = [ProfileID: AppServerRateLimitsRead]()
         var failedProfileIDs = Set<ProfileID>()
+        var validatedDescriptor: CodexAppDescriptor?
 
         // ponytail: three accounts share one recovery-safe workspace; split only if measured refresh latency requires it.
         for (index, profile) in targetProfiles.enumerated() {
             try Task.checkCancellation()
             guard !profile.needsRelogin else {
+                validatedDescriptor = nil
                 failedProfileIDs.insert(profile.id)
                 continue
             }
             do {
-                let descriptor = try await locateApp()
+                let descriptor: CodexAppDescriptor
+                if let validatedDescriptor {
+                    descriptor = validatedDescriptor
+                } else {
+                    descriptor = try await locateApp()
+                }
                 let usage: AppServerAccountUsageRead
                 if registry.activeProfileID == profile.id {
                     usage = try await readActiveProfileUsage(
@@ -314,6 +321,7 @@ public actor LocalCLIDataProvider: CLIDataProviding, ProfileCaptureDriving {
                     )
                 } else {
                     guard let credential = try loadCredentialIfPresent(for: profile.id) else {
+                        validatedDescriptor = nil
                         failedProfileIDs.insert(profile.id)
                         continue
                     }
@@ -323,13 +331,15 @@ public actor LocalCLIDataProvider: CLIDataProviding, ProfileCaptureDriving {
                         descriptor: descriptor
                     )
                 }
-                guard try await locateApp() == descriptor else {
+                let currentDescriptor = try await locateApp()
+                guard currentDescriptor == descriptor else {
                     throw LocalCLIDataProviderFailure.incompatibleApplication
                 }
                 guard try store.loadRegistry() == registry else {
                     throw LocalCLIDataProviderFailure.registryRoundTripFailed
                 }
                 try Task.checkCancellation()
+                validatedDescriptor = currentDescriptor
                 usageByProfileID[profile.id] = AppServerRateLimitsRead(
                     planType: usage.rateLimits.planType ?? planType(from: usage.account),
                     windows: usage.rateLimits.windows,
@@ -349,6 +359,7 @@ public actor LocalCLIDataProvider: CLIDataProviding, ProfileCaptureDriving {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                validatedDescriptor = nil
                 failedProfileIDs.insert(profile.id)
                 let mustStop: Bool
                 if usageFailureRequiresStop(error) {
@@ -1925,6 +1936,10 @@ extension LocalCLIDataProvider: SwitchTransactionDriving {
     }
 
     public func verifyActiveSource(expectedEmail: String) async throws {
+        guard let expectedDestination = switchActiveAuthDestination,
+              try files.snapshot(at: activeAuthURL) == expectedDestination else {
+            throw LocalCLIDataProviderFailure.activeAuthChanged
+        }
         switchActiveAuthDestination = .exact(
             try await verifyActiveCredential(
                 expectedEmail: expectedEmail,

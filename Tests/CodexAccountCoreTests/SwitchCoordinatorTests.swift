@@ -145,6 +145,53 @@ func switchCoordinatorTests() -> [TestCase] {
             try expect(!events.contains("removeJournal"), "source mismatch deleted recovery evidence")
             try expect(!events.contains("launchPrevious"), "source mismatch launched an unverified account")
         },
+        TestCase("SwitchCoordinator retries a confirmed transient source probe once") {
+            let failure = AppServerProbeFailure(
+                code: .transportFailed,
+                stage: .readingAccount,
+                childDisposition: .confirmedExited
+            )
+            let driver = RecordingSwitchDriver(sourceProbeFailure: failure, sourceProbeFailuresRemaining: 1)
+            let coordinator = SwitchCoordinator(driver: driver)
+
+            let outcome = try await coordinator.switchAccount(switchRequest())
+            let events = await driver.events
+            try expect(outcome == .switched, "transient source probe did not recover")
+            try expect(events.filter { $0 == "verifySource" }.count == 2, "source probe was not retried once")
+            try expect(!events.contains("journal:rollbackStarted"), "successful retry started rollback")
+            try expect(events.contains("removeJournal"), "successful retry left a recovery journal")
+        },
+        TestCase("SwitchCoordinator retains recovery evidence after two transient probe failures") {
+            let failure = AppServerProbeFailure(
+                code: .unexpectedEOF,
+                stage: .readingAccount,
+                childDisposition: .confirmedExited
+            )
+            let driver = RecordingSwitchDriver(sourceProbeFailure: failure, sourceProbeFailuresRemaining: 2)
+            let coordinator = SwitchCoordinator(driver: driver)
+
+            do {
+                _ = try await coordinator.switchAccount(switchRequest())
+                throw TestFailure(description: "two failed source probes completed")
+            } catch let failure as SwitchCoordinatorFailure {
+                try expect(failure == .recoveryRequired, "exhausted retry skipped recovery")
+            }
+            let events = await driver.events
+            try expect(events.filter { $0 == "verifySource" }.count == 2, "source probe retried more than once")
+            try expect(!events.contains("removeJournal"), "failed source verification deleted recovery evidence")
+            try expect(
+                !SwitchCoordinator.shouldRetrySourceVerification(AppServerProbeFailure(
+                    code: .transportFailed,
+                    stage: .readingAccount,
+                    childDisposition: .unconfirmed
+                )) && !SwitchCoordinator.shouldRetrySourceVerification(ProfileCaptureFailure.identityMismatch),
+                "unsafe source verification failure became retryable"
+            )
+            try expect(
+                SwitchCoordinator.sourceVerificationDiagnostic(NSError(domain: "private-token", code: 1)) == "other",
+                "unclassified error text leaked into diagnostics"
+            )
+        },
         TestCase("SwitchCoordinator locks the already-active profile path") {
             let driver = RecordingSwitchDriver()
             let coordinator = SwitchCoordinator(
@@ -289,19 +336,25 @@ private actor RecordingSwitchDriver: SwitchTransactionDriving {
     private let pendingRecovery: Bool
     private let targetChildUnconfirmed: Bool
     private let targetValidationFailure: TargetValidationFailure?
+    private let sourceProbeFailure: AppServerProbeFailure?
+    private var sourceProbeFailuresRemaining: Int
 
     init(
         failAt: String? = nil,
         failDuringRollbackAt: String? = nil,
         pendingRecovery: Bool = false,
         targetChildUnconfirmed: Bool = false,
-        targetValidationFailure: TargetValidationFailure? = nil
+        targetValidationFailure: TargetValidationFailure? = nil,
+        sourceProbeFailure: AppServerProbeFailure? = nil,
+        sourceProbeFailuresRemaining: Int = 0
     ) {
         self.failAt = failAt
         self.failDuringRollbackAt = failDuringRollbackAt
         self.pendingRecovery = pendingRecovery
         self.targetChildUnconfirmed = targetChildUnconfirmed
         self.targetValidationFailure = targetValidationFailure
+        self.sourceProbeFailure = sourceProbeFailure
+        self.sourceProbeFailuresRemaining = sourceProbeFailuresRemaining
     }
 
     func beginExclusiveTransaction() async throws -> Bool {
@@ -341,7 +394,13 @@ private actor RecordingSwitchDriver: SwitchTransactionDriving {
     func requestNormalQuit() async throws { try record("quit") }
     func waitForQuiescence() async throws { try record("quiescent") }
     func revalidateCredentialMutationGate() async throws { try record("mutationGate") }
-    func verifyActiveSource(expectedEmail: String) async throws { try record("verifySource") }
+    func verifyActiveSource(expectedEmail: String) async throws {
+        try record("verifySource")
+        if sourceProbeFailuresRemaining > 0, let sourceProbeFailure {
+            sourceProbeFailuresRemaining -= 1
+            throw sourceProbeFailure
+        }
+    }
     func refreshAndSaveCurrent(profile: ProfileMetadata) async throws { try record("refreshCurrent") }
     func validateAndSaveTarget(profile: ProfileMetadata) async throws {
         try record("validateTarget")

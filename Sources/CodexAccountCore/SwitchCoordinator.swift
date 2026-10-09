@@ -1,4 +1,7 @@
 import Foundation
+import OSLog
+
+private let switchLogger = Logger(subsystem: "local.codex.account-switcher", category: "switch")
 
 public struct SwitchRequest: Equatable, Sendable {
     public let source: ProfileMetadata
@@ -183,7 +186,7 @@ public actor SwitchCoordinator {
                 startedAt: startedAt
             )
             phase = .quiescent
-            try await driver.verifyActiveSource(expectedEmail: request.source.email)
+            try await verifySourceWithTransientRetry(expectedEmail: request.source.email)
 
             try await persist(
                 .refreshingCurrent,
@@ -282,6 +285,25 @@ public actor SwitchCoordinator {
 }
 
 private extension SwitchCoordinator {
+    func verifySourceWithTransientRetry(expectedEmail: String) async throws {
+        do {
+            try await driver.verifyActiveSource(expectedEmail: expectedEmail)
+        } catch {
+            switchLogger.error(
+                "event=source_verification_failed attempt=1 code=\(Self.sourceVerificationDiagnostic(error), privacy: .public)"
+            )
+            guard Self.shouldRetrySourceVerification(error) else { throw error }
+            do {
+                try await driver.verifyActiveSource(expectedEmail: expectedEmail)
+            } catch {
+                switchLogger.error(
+                    "event=source_verification_failed attempt=2 code=\(Self.sourceVerificationDiagnostic(error), privacy: .public)"
+                )
+                throw error
+            }
+        }
+    }
+
     func persist(
         _ phase: SwitchPhase,
         transactionID: UUID,
@@ -414,5 +436,33 @@ private extension SwitchCoordinator {
         }
         try? await driver.launchPrevious()
         return .operationFailed
+    }
+}
+
+extension SwitchCoordinator {
+    package static func shouldRetrySourceVerification(_ error: Error) -> Bool {
+        guard let failure = error as? AppServerProbeFailure,
+              failure.childDisposition == .confirmedExited else {
+            return false
+        }
+        switch failure.code {
+        case .transportFailed, .unexpectedEOF, .timeout, .abnormalExit:
+            return true
+        default:
+            return false
+        }
+    }
+
+    package static func sourceVerificationDiagnostic(_ error: Error) -> String {
+        if let failure = error as? AppServerProbeFailure {
+            return "probe.\(failure.code).\(failure.stage).\(failure.childDisposition)"
+        }
+        if let failure = error as? LocalCLIDataProviderFailure {
+            return "provider.\(failure)"
+        }
+        if let failure = error as? ProfileCaptureFailure {
+            return "profile.\(failure)"
+        }
+        return "other"
     }
 }
