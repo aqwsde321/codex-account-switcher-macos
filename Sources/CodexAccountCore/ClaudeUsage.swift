@@ -24,16 +24,25 @@ public enum ClaudeUsageError: Error, Equatable {
 }
 
 public enum ClaudeUsageParser {
+    public static func validateAuthStatus(_ data: Data) throws {
+        _ = try decodeAuthStatus(data)
+    }
+
+    private static func decodeAuthStatus(_ data: Data) throws -> [String: Any] {
+        guard let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let loggedIn = status["loggedIn"] as? Bool else {
+            throw ClaudeUsageError.invalidResponse
+        }
+        guard loggedIn else { throw ClaudeUsageError.signedOut }
+        return status
+    }
+
     public static func parse(
         authStatus: Data,
         usageOutput: Data,
         now: Date = .now
     ) throws -> ClaudeUsageSnapshot {
-        guard let status = try? JSONSerialization.jsonObject(with: authStatus) as? [String: Any],
-              let loggedIn = status["loggedIn"] as? Bool else {
-            throw ClaudeUsageError.invalidResponse
-        }
-        guard loggedIn else { throw ClaudeUsageError.signedOut }
+        let status = try decodeAuthStatus(authStatus)
         guard let envelope = try? JSONSerialization.jsonObject(with: usageOutput) as? [String: Any],
               envelope["is_error"] as? Bool == false,
               envelope["local_command"] as? String == "usage",
@@ -94,15 +103,15 @@ public enum ClaudeUsageParser {
 }
 
 public enum ClaudeUsageProbe {
-    public static func read() async throws -> ClaudeUsageSnapshot {
+    public static func read(executableURL: URL? = nil) async throws -> ClaudeUsageSnapshot {
         try await Task.detached(priority: .utility) {
-            try readSynchronously()
+            try readSynchronously(executableURL: executableURL)
         }.value
     }
 
-    private static func readSynchronously() throws -> ClaudeUsageSnapshot {
+    private static func readSynchronously(executableURL: URL?) throws -> ClaudeUsageSnapshot {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
+        let candidates = executableURL.map { [$0.path] } ?? [
             "/opt/homebrew/bin/claude",
             "/usr/local/bin/claude",
             home.appendingPathComponent(".local/bin/claude").path,
@@ -110,11 +119,15 @@ public enum ClaudeUsageProbe {
         var lastError: Error = ClaudeUsageError.executableMissing
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             do {
-                let status = try run(path, arguments: ["auth", "status"])
+                // `auth status` returns JSON and exits 1 when signed out.
+                let status = try run(path, arguments: ["auth", "status"], allowsNonzeroExit: true)
+                try ClaudeUsageParser.validateAuthStatus(status)
                 let usage = try run(path, arguments: [
                     "-p", "/usage", "--output-format", "json", "--no-session-persistence",
                 ])
                 return try ClaudeUsageParser.parse(authStatus: status, usageOutput: usage)
+            } catch ClaudeUsageError.signedOut {
+                throw ClaudeUsageError.signedOut
             } catch {
                 lastError = error
             }
@@ -122,7 +135,9 @@ public enum ClaudeUsageProbe {
         throw lastError
     }
 
-    private static func run(_ path: String, arguments: [String]) throws -> Data {
+    private static func run(
+        _ path: String, arguments: [String], allowsNonzeroExit: Bool = false
+    ) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -138,7 +153,9 @@ public enum ClaudeUsageProbe {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         timeout.cancel()
-        guard process.terminationStatus == 0 else { throw ClaudeUsageError.commandFailed }
+        guard allowsNonzeroExit || process.terminationStatus == 0 else {
+            throw ClaudeUsageError.commandFailed
+        }
         return data
     }
 }
